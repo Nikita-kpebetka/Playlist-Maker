@@ -29,7 +29,7 @@ class PlayerViewModel(
     private var currentProgress = "00:00"
     private var currentIsFavorite = false
 
-    private val _playerScreenState = MutableLiveData<PlayerScreenState>(PlayerScreenState.Prepared(false))
+    private val _playerScreenState = MutableLiveData<PlayerScreenState>(PlayerScreenState.Default(false))
     val playerScreenState: LiveData<PlayerScreenState> = _playerScreenState
 
     private val _playlistsLiveData = MutableLiveData<List<Playlist>>()
@@ -85,7 +85,11 @@ class PlayerViewModel(
     }
 
     fun preparePlayer(previewUrl: String?) {
-        if (previewUrl.isNullOrEmpty()) return
+        if (previewUrl.isNullOrEmpty()) {
+            playerState = STATE_DEFAULT
+            _playerScreenState.value = PlayerScreenState.Default(currentIsFavorite)
+            return
+        }
 
         try {
             mediaPlayer.apply {
@@ -106,6 +110,7 @@ class PlayerViewModel(
             }
         } catch (e: Exception) {
             playerState = STATE_DEFAULT
+            _playerScreenState.value = PlayerScreenState.Default(currentIsFavorite)
         }
     }
 
@@ -113,6 +118,7 @@ class PlayerViewModel(
         when (playerState) {
             STATE_PLAYING -> pausePlayer()
             STATE_PREPARED, STATE_PAUSED -> startPlayer()
+            else -> _playerScreenState.value = PlayerScreenState.Default(currentIsFavorite)
         }
     }
 
@@ -160,7 +166,8 @@ class PlayerViewModel(
         _playerScreenState.value = when (playerState) {
             STATE_PLAYING -> PlayerScreenState.Playing(currentProgress, currentIsFavorite)
             STATE_PAUSED -> PlayerScreenState.Paused(currentProgress, currentIsFavorite)
-            else -> PlayerScreenState.Prepared(currentIsFavorite)
+            STATE_PREPARED -> PlayerScreenState.Prepared(currentIsFavorite)
+            else -> PlayerScreenState.Default(currentIsFavorite)
         }
     }
 
