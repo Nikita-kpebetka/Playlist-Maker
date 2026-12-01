@@ -142,19 +142,28 @@ class AudioPlayerFragment : Fragment() {
             }
 
             when (state) {
+                is PlayerScreenState.Default -> {
+                    binding.btnPlay.isEnabled = false
+                    binding.btnPlay.setPlayingState(false)
+                    binding.tvPlayTime.text = "00:00"
+                    updateFavoriteIcon(state.isFavorite)
+                }
+                is PlayerScreenState.Prepared -> {
+                    binding.btnPlay.isEnabled = true
+                    binding.btnPlay.setPlayingState(false)
+                    binding.tvPlayTime.text = "00:00"
+                    updateFavoriteIcon(state.isFavorite)
+                }
                 is PlayerScreenState.Playing -> {
+                    binding.btnPlay.isEnabled = true
                     binding.btnPlay.setPlayingState(true)
                     binding.tvPlayTime.text = state.progress
                     updateFavoriteIcon(state.isFavorite)
                 }
                 is PlayerScreenState.Paused -> {
+                    binding.btnPlay.isEnabled = true
                     binding.btnPlay.setPlayingState(false)
                     binding.tvPlayTime.text = state.progress
-                    updateFavoriteIcon(state.isFavorite)
-                }
-                is PlayerScreenState.Prepared -> {
-                    binding.btnPlay.setPlayingState(false)
-                    binding.tvPlayTime.text = "00:00"
                     updateFavoriteIcon(state.isFavorite)
                 }
             }

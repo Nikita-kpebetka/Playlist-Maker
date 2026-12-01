@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.RectF
+import android.graphics.drawable.Drawable
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -14,6 +15,7 @@ import androidx.annotation.AttrRes
 import androidx.annotation.StyleRes
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
+import androidx.core.graphics.toRect
 import com.practicum.playlistmaker.R
 
 class PlaybackButtonView @JvmOverloads constructor(
@@ -23,10 +25,9 @@ class PlaybackButtonView @JvmOverloads constructor(
     @StyleRes defStyleRes: Int = 0
 ) : View(context, attrs, defStyleAttr, defStyleRes) {
 
-    private val playBitmap: Bitmap?
-    private val pauseBitmap: Bitmap?
+    private val playDrawable: Drawable?
+    private val pauseDrawable: Drawable?
     private val imageRect = RectF()
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     var isPlaying: Boolean = false
         private set
@@ -42,18 +43,19 @@ class PlaybackButtonView @JvmOverloads constructor(
                 val playResId = getResourceId(R.styleable.PlaybackButtonView_playIconResId, 0)
                 val pauseResId = getResourceId(R.styleable.PlaybackButtonView_pauseIconResId, 0)
 
+                playDrawable = if (playResId != 0) {
+                    ContextCompat.getDrawable(context, playResId)?.mutate()
+                } else null
+
+                pauseDrawable = if (pauseResId != 0) {
+                    ContextCompat.getDrawable(context, pauseResId)?.mutate()
+                } else null
+
                 if (hasValue(R.styleable.PlaybackButtonView_iconTint)) {
                     val tintColor = getColor(R.styleable.PlaybackButtonView_iconTint, 0)
-                    paint.colorFilter = PorterDuffColorFilter(tintColor, PorterDuff.Mode.SRC_IN)
+                    playDrawable?.setTint(tintColor)
+                    pauseDrawable?.setTint(tintColor)
                 }
-
-                playBitmap = if (playResId != 0) {
-                    ContextCompat.getDrawable(context, playResId)?.toBitmap()
-                } else null
-
-                pauseBitmap = if (pauseResId != 0) {
-                    ContextCompat.getDrawable(context, pauseResId)?.toBitmap()
-                } else null
             } finally {
                 recycle()
             }
@@ -68,13 +70,14 @@ class PlaybackButtonView @JvmOverloads constructor(
             (w - paddingRight).toFloat(),
             (h - paddingBottom).toFloat()
         )
+        val bounds = imageRect.toRect()
+        playDrawable?.bounds = bounds
+        pauseDrawable?.bounds = bounds
     }
 
     override fun onDraw(canvas: Canvas) {
-        val currentBitmap = if (isPlaying) pauseBitmap else playBitmap
-        currentBitmap?.let {
-            canvas.drawBitmap(it, null, imageRect, paint)
-        }
+        val currentDrawable = if (isPlaying) pauseDrawable else playDrawable
+        currentDrawable?.draw(canvas)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -82,6 +85,7 @@ class PlaybackButtonView @JvmOverloads constructor(
             MotionEvent.ACTION_DOWN -> {
                 return true
             }
+
             MotionEvent.ACTION_UP -> {
                 val isInside = event.x in 0f..width.toFloat() && event.y in 0f..height.toFloat()
                 if (isInside && isEnabled) {
