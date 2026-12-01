@@ -143,17 +143,17 @@ class AudioPlayerFragment : Fragment() {
 
             when (state) {
                 is PlayerScreenState.Playing -> {
-                    binding.btnPlay.setImageResource(R.drawable.ic_pause)
+                    binding.btnPlay.setPlayingState(true)
                     binding.tvPlayTime.text = state.progress
                     updateFavoriteIcon(state.isFavorite)
                 }
                 is PlayerScreenState.Paused -> {
-                    binding.btnPlay.setImageResource(R.drawable.ic_play)
+                    binding.btnPlay.setPlayingState(false)
                     binding.tvPlayTime.text = state.progress
                     updateFavoriteIcon(state.isFavorite)
                 }
                 is PlayerScreenState.Prepared -> {
-                    binding.btnPlay.setImageResource(R.drawable.ic_play)
+                    binding.btnPlay.setPlayingState(false)
                     binding.tvPlayTime.text = "00:00"
                     updateFavoriteIcon(state.isFavorite)
                 }
