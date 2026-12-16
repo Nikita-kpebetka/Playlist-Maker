@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.practicum.playlistmaker.library.domain.api.FavoritesInteractor
 import com.practicum.playlistmaker.library.domain.api.PlaylistsInteractor
 import com.practicum.playlistmaker.library.domain.models.Playlist
+import com.practicum.playlistmaker.player.service.AudioPlayerControl
 import com.practicum.playlistmaker.search.domain.models.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,15 +20,14 @@ import java.util.TimeZone
 
 class PlayerViewModel(
     private val favoritesInteractor: FavoritesInteractor,
-    private val mediaPlayer: MediaPlayer,
     private val playlistsInteractor: PlaylistsInteractor
 ) : ViewModel() {
 
-    private var playerState = STATE_DEFAULT
-    private var timerJob: Job? = null
+    private var audioPlayerControl: AudioPlayerControl? = null
+    private var serviceStateJob: Job? = null
 
-    private var currentProgress = "00:00"
     private var currentIsFavorite = false
+    private var lastServiceState: PlayerScreenState = PlayerScreenState.Default(false)
 
     private val _playerScreenState = MutableLiveData<PlayerScreenState>(PlayerScreenState.Default(false))
     val playerScreenState: LiveData<PlayerScreenState> = _playerScreenState
@@ -38,10 +38,21 @@ class PlayerViewModel(
     private val _showToastLiveData = MutableLiveData<String>()
     val showToastLiveData: LiveData<String> = _showToastLiveData
 
-    private val trackTimeFormatter by lazy {
-        SimpleDateFormat("mm:ss", Locale.getDefault()).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
+    fun setAudioPlayerControl(control: AudioPlayerControl) {
+        audioPlayerControl = control
+        serviceStateJob?.cancel()
+        serviceStateJob = viewModelScope.launch {
+            control.getPlayerState().collect { state ->
+                lastServiceState = state
+                emitCombinedState()
+            }
         }
+    }
+
+    fun removeAudioPlayerControl() {
+        serviceStateJob?.cancel()
+        serviceStateJob = null
+        audioPlayerControl = null
     }
 
     fun observePlaylists() {
@@ -67,7 +78,7 @@ class PlayerViewModel(
     fun checkFavoriteStatus(trackId: Long) {
         viewModelScope.launch {
             currentIsFavorite = favoritesInteractor.isFavorite(trackId)
-            updateStateByPlayerState()
+            emitCombinedState()
         }
     }
 
@@ -80,124 +91,38 @@ class PlayerViewModel(
                 favoritesInteractor.addTrack(track)
                 currentIsFavorite = true
             }
-            updateStateByPlayerState()
-        }
-    }
-
-    fun preparePlayer(previewUrl: String?) {
-        if (previewUrl.isNullOrEmpty()) {
-            playerState = STATE_DEFAULT
-            _playerScreenState.value = PlayerScreenState.Default(currentIsFavorite)
-            return
-        }
-
-        try {
-            mediaPlayer.apply {
-                reset()
-                setDataSource(previewUrl)
-                prepareAsync()
-                setOnPreparedListener {
-                    playerState = STATE_PREPARED
-                    currentProgress = "00:00"
-                    _playerScreenState.value = PlayerScreenState.Prepared(currentIsFavorite)
-                }
-                setOnCompletionListener {
-                    stopTimer()
-                    playerState = STATE_PREPARED
-                    currentProgress = "00:00"
-                    _playerScreenState.value = PlayerScreenState.Prepared(currentIsFavorite)
-                }
-            }
-        } catch (e: Exception) {
-            playerState = STATE_DEFAULT
-            _playerScreenState.value = PlayerScreenState.Default(currentIsFavorite)
+            emitCombinedState()
         }
     }
 
     fun playbackControl() {
-        when (playerState) {
-            STATE_PLAYING -> pausePlayer()
-            STATE_PREPARED, STATE_PAUSED -> startPlayer()
-            else -> _playerScreenState.value = PlayerScreenState.Default(currentIsFavorite)
+        when (lastServiceState) {
+            is PlayerScreenState.Playing -> audioPlayerControl?.pausePlayer()
+            is PlayerScreenState.Prepared,
+            is PlayerScreenState.Paused -> audioPlayerControl?.startPlayer()
+            is PlayerScreenState.Default -> emitCombinedState()
         }
     }
 
-    fun pausePlayer() {
-        if (playerState == STATE_PLAYING) {
-            try {
-                mediaPlayer.pause()
-                playerState = STATE_PAUSED
-                stopTimer()
-                currentProgress = trackTimeFormatter.format(mediaPlayer.currentPosition)
-                _playerScreenState.value = PlayerScreenState.Paused(currentProgress, currentIsFavorite)
-            } catch (e: Exception) {
-            }
-        }
+    fun onAppBackgrounded() {
+        audioPlayerControl?.showNotification()
     }
 
-    private fun startPlayer() {
-        try {
-            mediaPlayer.start()
-            playerState = STATE_PLAYING
-            startTimer()
-        } catch (e: Exception) {
-        }
+    fun onAppForegrounded() {
+        audioPlayerControl?.hideNotification()
     }
 
-    private fun startTimer() {
-        timerJob = viewModelScope.launch {
-            while (playerState == STATE_PLAYING) {
-                try {
-                    currentProgress = trackTimeFormatter.format(mediaPlayer.currentPosition)
-                    _playerScreenState.value = PlayerScreenState.Playing(currentProgress, currentIsFavorite)
-                } catch (e: Exception) {
-                }
-                delay(TIMER_UPDATE_DELAY)
-            }
-        }
-    }
-
-    private fun stopTimer() {
-        timerJob?.cancel()
-        timerJob = null
-    }
-
-    private fun updateStateByPlayerState() {
-        _playerScreenState.value = when (playerState) {
-            STATE_PLAYING -> PlayerScreenState.Playing(currentProgress, currentIsFavorite)
-            STATE_PAUSED -> PlayerScreenState.Paused(currentProgress, currentIsFavorite)
-            STATE_PREPARED -> PlayerScreenState.Prepared(currentIsFavorite)
-            else -> PlayerScreenState.Default(currentIsFavorite)
-        }
-    }
-
-    fun stopAndReleasePlayer() {
-        stopTimer()
-        try {
-            mediaPlayer.apply {
-                if (isPlaying) stop()
-                reset()
-            }
-        } catch (e: Exception) {
-        } finally {
-            playerState = STATE_DEFAULT
+    private fun emitCombinedState() {
+        _playerScreenState.value = when (val state = lastServiceState) {
+            is PlayerScreenState.Default -> PlayerScreenState.Default(currentIsFavorite)
+            is PlayerScreenState.Prepared -> PlayerScreenState.Prepared(currentIsFavorite)
+            is PlayerScreenState.Playing -> PlayerScreenState.Playing(state.progress, currentIsFavorite)
+            is PlayerScreenState.Paused -> PlayerScreenState.Paused(state.progress, currentIsFavorite)
         }
     }
 
     override fun onCleared() {
         super.onCleared()
-        stopTimer()
-        try {
-            mediaPlayer.release()
-        } catch (e: Exception) {
-        }
-    }
-
-    companion object {
-        private const val STATE_DEFAULT = 0
-        private const val STATE_PREPARED = 1
-        private const val STATE_PLAYING = 2
-        private const val STATE_PAUSED = 3
-        private const val TIMER_UPDATE_DELAY = 300L
+        removeAudioPlayerControl()
     }
 }

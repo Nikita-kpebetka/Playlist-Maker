@@ -1,11 +1,21 @@
 package com.practicum.playlistmaker.player.ui
 
+import android.Manifest
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.os.IBinder
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.navigation.fragment.NavHostFragment
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -16,6 +26,7 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.gson.Gson
 import com.practicum.playlistmaker.R
 import com.practicum.playlistmaker.databinding.FragmentAudioPlayerBinding
+import com.practicum.playlistmaker.player.service.MusicService
 import com.practicum.playlistmaker.search.domain.models.Track
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import java.text.SimpleDateFormat
@@ -28,6 +39,25 @@ class AudioPlayerFragment : Fragment() {
     private val binding get() = _binding!!
 
     private val viewModel: PlayerViewModel by viewModel()
+
+    private var isServiceBound = false
+
+    private val serviceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            val binder = service as MusicService.MusicServiceBinder
+            viewModel.setAudioPlayerControl(binder.getService())
+            isServiceBound = true
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            viewModel.removeAudioPlayerControl()
+            isServiceBound = false
+        }
+    }
+
+    private val requestPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ -> }
 
     private val trackTimeFormatter by lazy {
         SimpleDateFormat("mm:ss", Locale.getDefault()).apply {
@@ -46,6 +76,8 @@ class AudioPlayerFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+
+        requestNotificationPermissionIfNeeded()
 
         val trackJson = arguments?.getString(TRACK_DATA_KEY)
         val track = Gson().fromJson(trackJson, Track::class.java)
@@ -169,22 +201,61 @@ class AudioPlayerFragment : Fragment() {
             }
         }
 
-        viewModel.preparePlayer(track.previewUrl)
+        bindMusicService(track)
     }
 
-    override fun onPause() {
-        super.onPause()
-        viewModel.pausePlayer()
+    override fun onStart() {
+        super.onStart()
+        viewModel.onAppForegrounded()
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        viewModel.stopAndReleasePlayer()
+    override fun onStop() {
+        super.onStop()
+        if (!requireActivity().isChangingConfigurations && !isRemoving && !requireActivity().isFinishing) {
+            if (hasNotificationPermission()) {
+                viewModel.onAppBackgrounded()
+            }
+        }
     }
 
     override fun onDestroyView() {
         super.onDestroyView()
+        unbindMusicService()
         _binding = null
+    }
+
+    private fun bindMusicService(track: Track) {
+        val intent = Intent(requireContext(), MusicService::class.java).apply {
+            putExtra(MusicService.EXTRA_SONG_URL, track.previewUrl)
+            putExtra(MusicService.EXTRA_ARTIST_NAME, track.artistName)
+            putExtra(MusicService.EXTRA_TRACK_NAME, track.trackName)
+        }
+        requireContext().bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
+    }
+
+    private fun unbindMusicService() {
+        if (isServiceBound) {
+            requireContext().unbindService(serviceConnection)
+            viewModel.removeAudioPlayerControl()
+            isServiceBound = false
+        }
+    }
+
+    private fun hasNotificationPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                requireContext(),
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission()) {
+            requestPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     companion object {
